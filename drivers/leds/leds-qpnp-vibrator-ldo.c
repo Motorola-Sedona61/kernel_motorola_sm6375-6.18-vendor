@@ -49,6 +49,8 @@ struct vib_ldo_chip {
 	struct mutex		lock;
 	struct hrtimer		overdrive_timer;
 	struct work_struct	overdrive_work;
+	struct hrtimer		long_vib_timer;
+	struct work_struct	long_vib_work;
 	u16			base;
 	int			vmax_uV;
 	int			overdrive_volt_uV;
@@ -57,6 +59,9 @@ struct vib_ldo_chip {
 	u64			vib_play_ms;
 	bool			vib_enabled;
 	bool			disable_overdrive;
+	bool			dis_short_long;
+	u32			dis_long_ms;
+	int			vmax_uV_long;
 };
 
 static inline int qpnp_vib_ldo_poll_status(struct vib_ldo_chip *chip)
@@ -66,7 +71,7 @@ static inline int qpnp_vib_ldo_poll_status(struct vib_ldo_chip *chip)
 
 	ret = regmap_read_poll_timeout(chip->regmap,
 			chip->base + QPNP_VIB_LDO_REG_STATUS1, val,
-			val & QPNP_VIB_LDO_VREG_READY, 100, 1000);
+			val & QPNP_VIB_LDO_VREG_READY, 100, 5000);
 	if (ret < 0) {
 		pr_err("Vibrator LDO vreg_ready timeout, status=0x%02x, ret=%d\n",
 			val, ret);
@@ -169,6 +174,12 @@ static int qpnp_vibrator_play_on(struct vib_ldo_chip *chip)
 			ms_to_ktime(QPNP_VIB_OVERDRIVE_PLAY_MS),
 			HRTIMER_MODE_REL);
 
+	if (chip->dis_short_long && chip->dis_long_ms > 0 &&
+	    chip->vmax_uV_long != chip->vmax_uV)
+		hrtimer_start(&chip->long_vib_timer,
+			ms_to_ktime(chip->dis_long_ms),
+			HRTIMER_MODE_REL);
+
 	return ret;
 }
 
@@ -204,6 +215,51 @@ static enum hrtimer_restart vib_overdrive_timer(struct hrtimer *timer)
 	schedule_work(&chip->overdrive_work);
 	pr_debug("overdrive timer expired\n");
 	return HRTIMER_NORESTART;
+}
+
+static void qpnp_vib_long_work(struct work_struct *work)
+{
+	struct vib_ldo_chip *chip = container_of(work, struct vib_ldo_chip,
+					     long_vib_work);
+	int ret;
+
+	mutex_lock(&chip->lock);
+
+	if (!chip->vib_enabled)
+		goto unlock;
+
+	ret = qpnp_vib_ldo_set_voltage(chip, chip->vmax_uV_long);
+	if (ret < 0) {
+		pr_err("set long vibration voltage = %duV failed, ret=%d\n",
+			chip->vmax_uV_long, ret);
+		qpnp_vib_ldo_enable(chip, false);
+		goto unlock;
+	}
+	pr_debug("long vibration voltage set to %d\n", chip->vmax_uV_long);
+
+unlock:
+	mutex_unlock(&chip->lock);
+}
+
+static enum hrtimer_restart vib_long_timer(struct hrtimer *timer)
+{
+	struct vib_ldo_chip *chip = container_of(timer, struct vib_ldo_chip,
+					     long_vib_timer);
+
+	schedule_work(&chip->long_vib_work);
+	return HRTIMER_NORESTART;
+}
+
+static void qpnp_vib_cancel_timers(struct vib_ldo_chip *chip)
+{
+	if (!chip->disable_overdrive) {
+		hrtimer_cancel(&chip->overdrive_timer);
+		cancel_work_sync(&chip->overdrive_work);
+	}
+	if (chip->dis_short_long) {
+		hrtimer_cancel(&chip->long_vib_timer);
+		cancel_work_sync(&chip->long_vib_work);
+	}
 }
 
 static ssize_t qpnp_vib_show_vmax(struct device *dev,
@@ -255,6 +311,32 @@ static int qpnp_vib_parse_dt(struct device *dev, struct vib_ldo_chip *chip)
 		return ret;
 	}
 
+	chip->dis_short_long = of_property_read_bool(dev->of_node,
+					"qcom,vib-dis-short-long");
+	if (chip->dis_short_long) {
+		ret = of_property_read_u32(dev->of_node,
+					   "qcom,vib-dis-short-long-val",
+					   &chip->dis_long_ms);
+		if (ret < 0) {
+			pr_err("qcom,vib-dis-short-long-val property read failed, ret=%d\n",
+				ret);
+			return ret;
+		}
+
+		ret = of_property_read_u32(dev->of_node,
+					   "qcom,vib-ldo-volt-uv-long",
+					   &chip->vmax_uV_long);
+		if (ret < 0) {
+			pr_err("qcom,vib-ldo-volt-uv-long property read failed, ret=%d\n",
+				ret);
+			return ret;
+		}
+
+		chip->vmax_uV_long = clamp(chip->vmax_uV_long,
+					   QPNP_VIB_LDO_VMIN_UV,
+					   QPNP_VIB_LDO_VMAX_UV);
+	}
+
 	chip->disable_overdrive = of_property_read_bool(dev->of_node,
 					"qcom,disable-overdrive");
 
@@ -294,6 +376,9 @@ static int qpnp_vib_brightness_set(struct led_classdev *cdev,
 						cdev);
 	int ret = 0;
 
+	qpnp_vib_cancel_timers(chip);
+
+	mutex_lock(&chip->lock);
 	chip->state = level;
 
 	if (chip->state) {
@@ -301,12 +386,9 @@ static int qpnp_vib_brightness_set(struct led_classdev *cdev,
 		if (ret < 0)
 			pr_err("set vibrator-on failed, ret=%d\n", ret);
 	} else {
-		if (!chip->disable_overdrive) {
-			hrtimer_cancel(&chip->overdrive_timer);
-			cancel_work_sync(&chip->overdrive_work);
-		}
 		ret = qpnp_vib_ldo_enable(chip, false);
 	}
+	mutex_unlock(&chip->lock);
 
 	pr_debug("vibrator state=%d\n", chip->state);
 	return ret;
@@ -316,11 +398,10 @@ static int qpnp_vibrator_ldo_suspend(struct device *dev)
 {
 	struct vib_ldo_chip *chip = dev_get_drvdata(dev);
 
+	qpnp_vib_cancel_timers(chip);
+
 	mutex_lock(&chip->lock);
-	if (!chip->disable_overdrive) {
-		hrtimer_cancel(&chip->overdrive_timer);
-		cancel_work_sync(&chip->overdrive_work);
-	}
+	chip->state = 0;
 	qpnp_vib_ldo_enable(chip, false);
 	mutex_unlock(&chip->lock);
 
@@ -362,9 +443,11 @@ static int qpnp_vibrator_ldo_probe(struct platform_device *pdev)
 	chip->vib_play_ms = QPNP_VIB_PLAY_MS;
 	mutex_init(&chip->lock);
 	INIT_WORK(&chip->overdrive_work, qpnp_vib_overdrive_work);
+	INIT_WORK(&chip->long_vib_work, qpnp_vib_long_work);
 
 	hrtimer_setup(&chip->overdrive_timer, vib_overdrive_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	chip->overdrive_timer.function = vib_overdrive_timer;
+	hrtimer_setup(&chip->long_vib_timer, vib_long_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	dev_set_drvdata(&pdev->dev, chip);
 
 	chip->cdev.name = "vibrator";
@@ -403,10 +486,7 @@ static void qpnp_vibrator_ldo_remove(struct platform_device *pdev)
 {
 	struct vib_ldo_chip *chip = dev_get_drvdata(&pdev->dev);
 
-	if (!chip->disable_overdrive) {
-		hrtimer_cancel(&chip->overdrive_timer);
-		cancel_work_sync(&chip->overdrive_work);
-	}
+	qpnp_vib_cancel_timers(chip);
 	mutex_destroy(&chip->lock);
 	dev_set_drvdata(&pdev->dev, NULL);
 }
