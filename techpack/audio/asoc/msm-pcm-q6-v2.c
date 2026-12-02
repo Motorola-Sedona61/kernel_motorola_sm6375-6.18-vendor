@@ -1224,6 +1224,8 @@ static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 	}
 
 	mutex_lock(&pdata->lock);
+	found = msm_pcm_routing_get_portid_copp_idx(soc_prtd->dai_link->id,
+				SESSION_TYPE_RX, &port_id, &copp_idx);
 	if (prtd->audio_client) {
 		dir = IN;
 
@@ -1235,39 +1237,46 @@ static int msm_pcm_playback_close(struct snd_pcm_substream *substream)
 			if (pdata->perf_mode == LOW_LATENCY_PCM_MODE)
 				apr_end_rx_rt(prtd->audio_client->apr);
 		}
-		/* determine timeout length */
-		if (runtime->frame_bits == 0 || runtime->rate == 0) {
-			timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
-		} else {
-			timeout = (runtime->period_size *
-					CMD_EOS_TIMEOUT_MULTIPLIER) /
-					((runtime->frame_bits / 8) *
-					 runtime->rate);
-			if (timeout < CMD_EOS_MIN_TIMEOUT_LENGTH)
+		/*
+		 * In ASoC DPCM teardown (dpcm_fe_dai_shutdown), BEs shut down
+		 * before __soc_pcm_close() runs on the FE, disconnecting the
+		 * ADM COPP (!found). Waiting up to 500ms for RENDERED_EOS with
+		 * no downstream sink cannot succeed and stalls card->pcm_mutex.
+		 */
+		if (found && test_bit(CMD_EOS, &prtd->cmd_pending)) {
+			if (runtime->frame_bits == 0 || runtime->rate == 0) {
 				timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
-		}
-		pr_debug("%s: CMD_EOS timeout is %d\n", __func__, timeout);
+			} else {
+				timeout = (runtime->period_size *
+						CMD_EOS_TIMEOUT_MULTIPLIER) /
+						((runtime->frame_bits / 8) *
+						 runtime->rate);
+				if (timeout < CMD_EOS_MIN_TIMEOUT_LENGTH)
+					timeout = CMD_EOS_MIN_TIMEOUT_LENGTH;
+			}
+			pr_debug("%s: CMD_EOS timeout is %d\n", __func__, timeout);
 
-		ret = wait_event_timeout(the_locks.eos_wait,
-					 !test_bit(CMD_EOS, &prtd->cmd_pending),
-					 timeout);
-		if (!ret)
-			pr_err("%s: CMD_EOS failed, cmd_pending 0x%lx\n",
-			       __func__, prtd->cmd_pending);
+			ret = wait_event_timeout(the_locks.eos_wait,
+						 !test_bit(CMD_EOS, &prtd->cmd_pending),
+						 timeout);
+			if (!ret)
+				pr_err("%s: CMD_EOS failed, cmd_pending 0x%lx\n",
+				       __func__, prtd->cmd_pending);
+		} else {
+			clear_bit(CMD_EOS, &prtd->cmd_pending);
+		}
 		q6asm_cmd(prtd->audio_client, CMD_CLOSE);
 		q6asm_audio_client_buf_free_contiguous(dir,
 					prtd->audio_client);
 		q6asm_audio_client_free(prtd->audio_client);
 	}
 
-	found = msm_pcm_routing_get_portid_copp_idx(soc_prtd->dai_link->id,
-				SESSION_TYPE_RX, &port_id, &copp_idx);
 	if (found) {
 		q6adm_update_rtd_info(soc_prtd, port_id, copp_idx,
 					soc_prtd->dai_link->id, 0);
 		q6adm_clear_callback();
 	} else {
-		pr_err("%s: copp_idx not found\n", __func__);
+		pr_debug("%s: copp_idx already disconnected\n", __func__);
 	}
 
 	msm_pcm_routing_dereg_phy_stream(soc_prtd->dai_link->id,

@@ -999,7 +999,7 @@ static irqreturn_t wcd_mbhc_adc_hs_rem_irq(int irq, void *data)
 {
 	struct wcd_mbhc *mbhc = data;
 	unsigned long timeout;
-	int adc_threshold, output_mv, retry = 0;
+	int adc_threshold, output_mv, retry = 0, valid_count = 0;
 	bool hphpa_on = false;
 	u8  moisture_status = 0;
 
@@ -1021,13 +1021,18 @@ static irqreturn_t wcd_mbhc_adc_hs_rem_irq(int irq, void *data)
 
 		pr_debug("%s: Check for fake removal: output_mv %d\n",
 			 __func__, output_mv);
-		if ((output_mv <= adc_threshold) &&
-		    retry > FAKE_REM_RETRY_ATTEMPTS) {
-			pr_debug("%s: headset is NOT actually removed\n",
-				 __func__);
-			goto exit;
+		if (output_mv <= adc_threshold) {
+			valid_count++;
+			if (retry > FAKE_REM_RETRY_ATTEMPTS) {
+				pr_debug("%s: headset is NOT actually removed\n",
+					 __func__);
+				goto exit;
+			}
+		} else {
+			valid_count = 0;
 		}
-	} while (!time_after(jiffies, timeout));
+	} while (!time_after(jiffies, timeout) ||
+		 (valid_count > 0 && retry <= FAKE_REM_RETRY_ATTEMPTS));
 
 	if (wcd_swch_level_remove(mbhc)) {
 		pr_debug("%s: Switch level is low ", __func__);

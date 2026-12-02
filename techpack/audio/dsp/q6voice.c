@@ -9147,19 +9147,24 @@ int voice_set_topology_specific_info(struct voice_data *v,
 	}
 
 	if (topology_idx == CVP_VOC_RX_TOPOLOGY_CAL) {
-		topo_channels = ((struct audio_cal_info_voc_top *)
-				cal_block->cal_info)->num_channels;
-		if (topo_channels > 0) {
+		struct audio_cal_info_voc_top *voc_top =
+			(struct audio_cal_info_voc_top *)cal_block->cal_info;
+
+		topo_channels = voc_top->num_channels;
+		if (topo_channels > 0 &&
+		    topo_channels >= v->dev_rx.no_of_channels &&
+		    (topo_channels != NUM_CHANNELS_STEREO ||
+		     voc_top->channel_mapping[1] != 0)) {
 			v->dev_rx.no_of_channels = topo_channels;
 			pr_debug("%s: Topology Rx no of channels: %d",
 				 __func__, v->dev_rx.no_of_channels);
 			memcpy(&v->dev_rx.channel_mapping,
-			       &((struct audio_cal_info_voc_top *)
-			       cal_block->cal_info)->channel_mapping,
+			       &voc_top->channel_mapping,
 			       VSS_CHANNEL_MAPPING_SIZE);
 		} else {
-			pr_debug("%s: cal data is zero, default to Rx backend config\n",
-				 __func__);
+			pr_debug("%s: cal topo channels (%u) incompatible with rx backend (%u), default to Rx backend config\n",
+				 __func__, topo_channels,
+				 v->dev_rx.no_of_channels);
 			if (v->dev_rx.no_of_channels == NUM_CHANNELS_MONO) {
 				v->dev_rx.channel_mapping[0] = PCM_CHANNEL_FC;
 			} else if (v->dev_rx.no_of_channels ==

@@ -3118,6 +3118,26 @@ static int msm_routing_put_listen_mixer(struct snd_kcontrol *kcontrol,
 	return 1;
 }
 
+static void msm_routing_init_voc_be_media_fmt(struct media_format_info *fmt,
+					      uint32_t port_id,
+					      uint32_t num_channels,
+					      uint32_t sample_rate,
+					      uint32_t bits_per_sample)
+{
+	memset(fmt, 0, sizeof(*fmt));
+	fmt->port_id = port_id;
+	fmt->num_channels = num_channels;
+	fmt->sample_rate = sample_rate;
+	fmt->bits_per_sample = bits_per_sample;
+	if (num_channels == 2) {
+		fmt->channel_mapping[0] = 1;
+		fmt->channel_mapping[1] = 2;
+	} else {
+		/* Defaulting this to 1 for mono voice call usecases */
+		fmt->channel_mapping[0] = 1;
+	}
+}
+
 static void msm_pcm_routing_process_voice(u16 reg, u16 val, int set)
 {
 	u32 session_id = 0;
@@ -3166,18 +3186,11 @@ static void msm_pcm_routing_process_voice(u16 reg, u16 val, int set)
 		if (msm_bedais[reg].active) {
 			voc_set_route_flag(session_id, path_type, 1);
 
-			memset(&voc_be_media_format, 0,
-			       sizeof(struct media_format_info));
-
-			voc_be_media_format.port_id = msm_bedais[reg].port_id;
-			voc_be_media_format.num_channels =
-						msm_bedais[reg].channel;
-			voc_be_media_format.sample_rate =
-						msm_bedais[reg].sample_rate;
-			voc_be_media_format.bits_per_sample =
-						msm_bedais[reg].format;
-			/* Defaulting this to 1 for voice call usecases */
-			voc_be_media_format.channel_mapping[0] = 1;
+			msm_routing_init_voc_be_media_fmt(&voc_be_media_format,
+					msm_bedais[reg].port_id,
+					msm_bedais[reg].channel,
+					msm_bedais[reg].sample_rate,
+					msm_bedais[reg].format);
 
 			voc_set_device_config(session_id, path_type,
 					      &voc_be_media_format);
@@ -42402,15 +42415,11 @@ static int msm_pcm_routing_prepare(struct snd_pcm_substream *substream)
 
 			voc_set_route_flag(session_id, voc_path_type, 1);
 
-			memset(&voc_be_media_format, 0,
-			       sizeof(struct media_format_info));
-
-			voc_be_media_format.port_id = bedai->port_id;
-			voc_be_media_format.num_channels = bedai->channel;
-			voc_be_media_format.sample_rate = bedai->sample_rate;
-			voc_be_media_format.bits_per_sample = bedai->format;
-			/* Defaulting this to 1 for voice call usecases */
-			voc_be_media_format.channel_mapping[0] = 1;
+			msm_routing_init_voc_be_media_fmt(&voc_be_media_format,
+					bedai->port_id,
+					bedai->channel,
+					bedai->sample_rate,
+					bedai->format);
 
 			voc_set_device_config(session_id, voc_path_type,
 					      &voc_be_media_format);

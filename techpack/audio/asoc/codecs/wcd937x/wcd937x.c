@@ -564,9 +564,10 @@ static int wcd937x_codec_hphl_dac_event(struct snd_soc_dapm_widget *w,
 			WCD937X_ANA_HPH) & 0x0C) == 0x0C))
 			snd_soc_component_update_bits(component,
 			WCD937X_RX_BIAS_HPH_LOWPOWER, 0xF0, 0x80);
-		snd_soc_component_update_bits(component,
-			WCD937X_HPH_NEW_INT_RDAC_HD2_CTL_L,
-			0x0F, 0x01);
+		if (!test_bit(WCD_EAR_EN, &wcd937x->status_mask))
+			snd_soc_component_update_bits(component,
+				WCD937X_HPH_NEW_INT_RDAC_HD2_CTL_L,
+				0x0F, 0x01);
 		break;
 	}
 
@@ -702,15 +703,18 @@ static int wcd937x_codec_ear_dac_event(struct snd_soc_dapm_widget *w,
 
 		break;
 	case SND_SOC_DAPM_POST_PMD:
-		if (hph_mode == CLS_AB_HIFI || hph_mode == CLS_H_LOHIFI ||
-		    hph_mode == CLS_H_HIFI)
-			snd_soc_component_update_bits(component,
-				WCD937X_HPH_NEW_INT_RDAC_HD2_CTL_L,
-				0x0F, 0x01);
-		if (wcd937x->comp1_enable)
-			snd_soc_component_update_bits(component,
-				WCD937X_DIGITAL_CDC_COMP_CTL_0,
-				0x02, 0x00);
+		if (!test_bit(WCD_HPHL_EN, &wcd937x->status_mask)) {
+			if (hph_mode == CLS_AB_HIFI ||
+			    hph_mode == CLS_H_LOHIFI ||
+			    hph_mode == CLS_H_HIFI)
+				snd_soc_component_update_bits(component,
+					WCD937X_HPH_NEW_INT_RDAC_HD2_CTL_L,
+					0x0F, 0x01);
+			if (wcd937x->comp1_enable)
+				snd_soc_component_update_bits(component,
+					WCD937X_DIGITAL_CDC_COMP_CTL_0,
+					0x02, 0x00);
+		}
 		break;
 	};
 	return 0;
@@ -943,8 +947,9 @@ static int wcd937x_codec_enable_hphl_pa(struct snd_soc_dapm_widget *w,
 			clear_bit(HPH_PA_DELAY, &wcd937x->status_mask);
 		}
 
-		snd_soc_component_update_bits(component,
-				WCD937X_DIGITAL_PDM_WD_CTL0, 0x17, 0x00);
+		if (!test_bit(WCD_EAR_EN, &wcd937x->status_mask))
+			snd_soc_component_update_bits(component,
+					WCD937X_DIGITAL_PDM_WD_CTL0, 0x17, 0x00);
 		blocking_notifier_call_chain(&wcd937x->mbhc->notifier,
 					     WCD_EVENT_POST_HPHL_PA_OFF,
 					     &wcd937x->mbhc->wcd_mbhc);
@@ -1105,9 +1110,10 @@ static int wcd937x_codec_enable_ear_pa(struct snd_soc_dapm_widget *w,
 					WCD937X_DIGITAL_PDM_WD_CTL2,
 					0x05, 0x00);
 		else {
-			snd_soc_component_update_bits(component,
-					WCD937X_DIGITAL_PDM_WD_CTL0,
-					0x17, 0x00);
+			if (!test_bit(WCD_HPHL_EN, &wcd937x->status_mask))
+				snd_soc_component_update_bits(component,
+						WCD937X_DIGITAL_PDM_WD_CTL0,
+						0x17, 0x00);
 			clear_bit(WCD_EAR_EN, &wcd937x->status_mask);
 		}
 		usleep_range(10000, 10010);
