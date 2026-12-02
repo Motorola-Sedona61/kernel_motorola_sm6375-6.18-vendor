@@ -25,8 +25,18 @@ kbuild := $(MAKE) -C $(KERNEL_SRC) O=$(KERNEL_OUT) M=$(VENDOR_SRC) \
 	MO=$(VENDOR_OUT) NOSTDINC_FLAGS="$(vendor_includes)" $(config_vars) $(make_vars) \
 	DISPLAY_ROOT=$(VENDOR_SRC)/techpack/display
 
+rhodep_adap_src := $(VENDOR_SRC)/motorola/drivers/power/qpnp_adaptive_charge
+rhodep_adap_out := $(VENDOR_OUT)/board/rhodep/qpnp_adaptive_charge
+
 modules: $(autoconf) wlan-config
 	+$(kbuild) modules
+	@mkdir -p $(rhodep_adap_out)
+	+$(MAKE) -C $(KERNEL_SRC) O=$(KERNEL_OUT) M=$(rhodep_adap_src) \
+		MO=$(rhodep_adap_out) \
+		NOSTDINC_FLAGS="$(vendor_includes) -Wno-missing-prototypes -fstrict-flex-arrays=0 -I$(VENDOR_SRC)/motorola/include -I$(VENDOR_SRC)/motorola/drivers/power/mmi_charger" \
+		KBUILD_EXTRA_SYMBOLS="$(VENDOR_OUT)/Module.symvers" \
+		$(config_vars) $(make_vars) CONFIG_USE_MMI_CHARGER=y modules
+	cp -f $(rhodep_adap_out)/qpnp_adaptive_charge.ko $(VENDOR_OUT)/board/rhodep/qpnp_adaptive_charge.ko
 
 modules_install: $(autoconf) wlan-config
 	+$(kbuild) modules_install

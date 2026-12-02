@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Build fogos modules together so modpost resolves board-driver dependencies.
-subdir-ccflags-y += -I$(src)/include
+# Build fogos and rhodep modules together so modpost resolves board-driver dependencies.
+subdir-ccflags-y += -I$(src)/include -Wno-error=format -Wno-error=unused-but-set-variable
 obj-m += drivers/mmi_annotate/
 obj-m += drivers/mmi_info/
 obj-m += drivers/sensors/
@@ -25,6 +25,24 @@ obj-m += drivers/mmi_relay/
 obj-m += drivers/fm/
 # Camera sensor rails (fogos-wl286xx.dtsi); stock fogos (5.4) built it in.
 obj-m += drivers/regulator/wl2864c/
+
+# Rhodep (Moto G82 5G) discrete charging, Type-C PD, fuel gauges, regulator,
+# touchscreen, and fingerprint drivers.
+obj-m += drivers/usb/typec/adapter_class/
+obj-m += drivers/power/mmi_charger/
+obj-m += drivers/power/mmi_discrete_charger/
+obj-m += drivers/usb/typec/mmi_tcpc/
+obj-m += drivers/power/sgm4154x_chg_mmi/
+obj-m += drivers/power/bq2589x_chg_mmi/
+obj-m += drivers/power/bq2597x_mmi_iio/
+obj-m += drivers/power/mmi_discrete_turbo_charger/
+obj-m += drivers/power/cw2217b_fg_mmi/
+obj-m += drivers/power/sm5602_fg_mmi/
+obj-m += drivers/regulator/wl2868c/
+obj-m += drivers/input/touchscreen/touchscreen_mmi/
+obj-m += drivers/input/touchscreen/goodix_berlin_mmi/
+obj-m += drivers/input/misc/rbs_fps_mmi/
+obj-m += drivers/input/misc/focal_fps_mmi/
 endif
 
 # Android vendor service helpers and factory CCI interface.

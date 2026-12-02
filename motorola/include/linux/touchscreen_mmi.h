@@ -80,11 +80,11 @@
 }
 
 #define EVENT_PRE_DISPLAY_OFF \
-	((event == DRM_PANEL_EVENT_BLANK) && \
+	(((event == DRM_PANEL_EVENT_BLANK) || (event == DRM_PANEL_EVENT_BLANK_LP)) && \
 	 (evdata.early_trigger))
 
 #define EVENT_DISPLAY_OFF \
-	((event == DRM_PANEL_EVENT_BLANK) && \
+	(((event == DRM_PANEL_EVENT_BLANK || (event == DRM_PANEL_EVENT_BLANK_LP))) && \
 	 (!evdata.early_trigger))
 
 #define EVENT_PRE_DISPLAY_ON \
@@ -315,6 +315,7 @@ enum ts_mmi_work {
 	TS_MMI_DO_FPS,
 	TS_MMI_TASK_INIT,
 	TS_MMI_DO_LIQUID_DETECTION,
+	TS_MMI_SET_GESTURES,
 };
 
 #define TS_MMI_RESET_SOFT	0
@@ -500,6 +501,7 @@ struct ts_mmi_dev {
 
 	atomic_t		resume_should_stop;
 	struct delayed_work	work;
+	struct delayed_work	ps_work;
 	struct kfifo		cmd_pipe;
 
 	struct notifier_block	freq_nb;
@@ -508,6 +510,8 @@ struct ts_mmi_dev {
 	struct work_struct	ps_notify_work;
 	struct notifier_block	ps_notif;
 	bool			ps_is_present;
+	bool			present;
+	struct			power_supply *psy;
 
 	struct notifier_block	fps_notif;
 	bool is_fps_registered;	/* FPS notif registration might be delayed */
@@ -550,6 +554,11 @@ struct ts_mmi_dev {
 	struct attribute_group	*extern_group;
 	struct list_head	node;
 	struct touch_clip_area clip;
+
+	ktime_t			single_tap_pressed_time;
+	bool			single_tap_pressed;
+	bool			double_tap_pressed;
+
 	/*
 	 * vendor provided
 	 */

@@ -590,7 +590,10 @@ static int cam_flash_component_bind(struct device *dev,
 	fctrl->flash_state = CAM_FLASH_STATE_INIT;
 	CAM_DBG(CAM_FLASH, "Component bound successfully");
 #ifdef CONFIG_CAMERA_FLASH_PWM
-	pm6125_flash_control_create_device(&pdev->dev);
+	if (fctrl->soc_info.soc_private &&
+	    ((struct cam_flash_private_soc *)fctrl->soc_info.soc_private)->flash_type ==
+	    CAM_FLASH_TYPE_GPIO)
+		pm6125_flash_control_create_device(&pdev->dev);
 #endif
 	return rc;
 
@@ -614,15 +617,18 @@ static void cam_flash_component_unbind(struct device *dev,
 	struct cam_flash_ctrl *fctrl;
 	struct platform_device *pdev = to_platform_device(dev);
 
-#ifdef CONFIG_CAMERA_FLASH_PWM
-	pm6125_flash_control_remove_device(&pdev->dev);
-#endif
-
 	fctrl = platform_get_drvdata(pdev);
 	if (!fctrl) {
 		CAM_ERR(CAM_FLASH, "Flash device is NULL");
 		return;
 	}
+
+#ifdef CONFIG_CAMERA_FLASH_PWM
+	if (fctrl->soc_info.soc_private &&
+	    ((struct cam_flash_private_soc *)fctrl->soc_info.soc_private)->flash_type ==
+	    CAM_FLASH_TYPE_GPIO)
+		pm6125_flash_control_remove_device(&pdev->dev);
+#endif
 
 	mutex_lock(&fctrl->flash_mutex);
 	cam_flash_shutdown(fctrl);
